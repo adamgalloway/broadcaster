@@ -1,0 +1,441 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Broadcaster Station Manager</title>
+    <style>
+        :root {
+            --bg: #121212;
+            --surface: #1e1e1e;
+            --primary: #bb86fc;
+            --text: #e0e0e0;
+            --border: #333;
+        }
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: var(--bg);
+            color: var(--text);
+            margin: 0;
+            padding: 20px;
+        }
+        .header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            border-bottom: 1px solid var(--border);
+            padding-bottom: 20px;
+            margin-bottom: 20px;
+        }
+        .card {
+            background-color: var(--surface);
+            border-radius: 8px;
+            padding: 20px;
+            margin-bottom: 20px;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.3);
+        }
+        h1, h2 { color: var(--primary); margin-top: 0; }
+        button {
+            background-color: var(--primary);
+            color: #000;
+            border: none;
+            padding: 10px 20px;
+            border-radius: 4px;
+            cursor: pointer;
+            font-weight: bold;
+            transition: opacity 0.2s;
+        }
+        button:hover { opacity: 0.8; }
+        input[type="text"], select {
+            width: 100%;
+            padding: 10px;
+            margin-bottom: 10px;
+            background: #2a2a2a;
+            border: 1px solid var(--border);
+            color: white;
+            border-radius: 4px;
+            box-sizing: border-box;
+        }
+        .header-bar {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            margin-bottom: 20px;
+            background: var(--card-bg);
+            padding: 15px;
+            border-radius: 8px;
+            border: 1px solid var(--border);
+        }
+        .header-bar h1 {
+            margin: 0;
+            font-size: 1.5rem;
+        }
+        .header-bar select {
+            width: auto;
+            margin: 0;
+            font-size: 1.1rem;
+        }
+        .playlist-url {
+            background: #000;
+            padding: 15px;
+            border-radius: 4px;
+            font-family: monospace;
+            word-break: break-all;
+            border: 1px solid var(--border);
+        }
+        .schedule-table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-top: 15px;
+        }
+        .schedule-table th, .schedule-table td {
+            border: 1px solid var(--border);
+            padding: 8px;
+            text-align: left;
+        }
+        .schedule-table th {
+            background-color: var(--border);
+        }
+        .type-commercial {
+            color: #aaa;
+            font-style: italic;
+        }
+    </style>
+</head>
+<body>
+    <div class="header-bar">
+        <h1>Broadcaster Manager</h1>
+        <div>
+            <label for="globalChannelSelect">Active Channel: </label>
+            <select id="globalChannelSelect" onchange="channelChanged()">
+                <option value="1">Channel 1</option>
+            </select>
+        </div>
+    </div>
+
+    <div class="card">
+        <h2>Channel Management</h2>
+        <p>Create a new broadcast channel to assign sources and schedules to.</p>
+        <input type="text" id="newChannelName" placeholder="Channel Name (e.g. Action Movies)">
+        <input type="text" id="newChannelDesc" placeholder="Description (Optional)">
+        <button onclick="createChannel()">Create Channel</button>
+        <p id="createChannelStatus"></p>
+    </div>
+
+    <div class="card">
+        <h2>Channel Link</h2>
+        <p>Use these links in your media player (VLC, Plex, TiviMate, etc) for the currently selected channel.</p>
+        <div class="playlist-url" id="m3uUrl">Playlist/M3U: ...</div>
+        <div class="playlist-url" id="epgUrl">XMLTV EPG: ...</div>
+        <div class="playlist-url" id="streamUrl">Live Stream: ...</div>
+    </div>
+
+    <div class="card">
+        <h2>Channel Sources</h2>
+        <p>Assign a media directory to the active channel. Videos inside will be used to generate the broadcast.</p>
+        
+        <table class="schedule-table" id="sourcesTable" style="display:none; margin-bottom:15px;">
+            <thead>
+                <tr>
+                    <th>ID</th>
+                    <th>Path</th>
+                    <th>Content Type</th>
+                    <th>Action</th>
+                </tr>
+            </thead>
+            <tbody id="sourcesBody">
+            </tbody>
+        </table>
+
+        <label>Directory Path:</label>
+        <input type="text" id="sourcePath" placeholder="e.g. C:\Users\adamg\Videos\TV Content">
+        
+        <label>Content Type:</label>
+        <select id="sourceType">
+            <option value="shows_movies">Shows & standard length Movies</option>
+            <option value="commercials">Commercials</option>
+            <option value="pre_edited_movies">Pre-Edited Movies (Already has commercials)</option>
+        </select>
+
+        <button onclick="addSource()">Add Source</button>
+        <p id="addSourceStatus"></p>
+    </div>
+
+    <div class="card">
+        <h2>Media Scanner</h2>
+        <p>Trigger a scan on an existing Source ID (check the server terminal for progress).</p>
+        <input type="text" id="scanSourceId" placeholder="Source ID (e.g. 1)">
+        <button onclick="scanMedia()">Scan Source</button>
+        <p id="scanStatus"></p>
+    </div>
+
+    <div class="card">
+        <h2>Schedule Builder</h2>
+        <p>Generate a contiguous 24-hour block of programming for the active channel based on the available sources.</p>
+        <button class="btn-primary" onclick="generateSchedule()">Generate Schedule</button>
+        <p id="scheduleGenStatus"></p>
+    </div>
+
+    <script>
+        // Set URLs based on current host
+        function getActiveChannel() {
+            return document.getElementById('globalChannelSelect').value;
+        }
+
+        function updateLinks() {
+            const ch = getActiveChannel();
+            const base = window.location.origin;
+            document.getElementById('m3uUrl').innerText = "Playlist/M3U: " + base + "/playlist.m3u";
+            document.getElementById('epgUrl').innerText = "XMLTV EPG: " + base + "/epg.xml";
+            document.getElementById('streamUrl').innerText = "Live Stream: " + base + "/stream/" + ch;
+        }
+
+        function channelChanged() {
+            updateLinks();
+            fetchSources();
+            fetchSchedule();
+        }
+
+        async function fetchChannels() {
+            try {
+                const res = await fetch('/api/channels');
+                if (res.ok) {
+                    const channels = await res.json();
+                    const select = document.getElementById('globalChannelSelect');
+                    const currentVal = select.value;
+                    select.innerHTML = '';
+                    channels.forEach(ch => {
+                        const opt = document.createElement('option');
+                        opt.value = ch.id;
+                        opt.innerText = ch.name;
+                        select.appendChild(opt);
+                    });
+                    if ([...select.options].some(o => o.value === currentVal)) {
+                        select.value = currentVal;
+                    } else if (channels.length > 0) {
+                        select.value = channels[0].id; // Select the first channel if current is gone
+                    }
+                    updateLinks();
+                }
+            } catch (e) {
+                console.error("Failed to fetch channels:", e);
+            }
+        }
+
+        async function createChannel() {
+            const name = document.getElementById('newChannelName').value;
+            const desc = document.getElementById('newChannelDesc').value;
+            if (!name) return alert("Please enter a channel name");
+
+            const statusLabel = document.getElementById('createChannelStatus');
+            statusLabel.innerText = "Creating...";
+
+            const formData = new URLSearchParams();
+            formData.append('name', name);
+            formData.append('description', desc);
+
+            try {
+                const res = await fetch('/api/channels', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                    body: formData
+                });
+                const text = await res.text();
+                statusLabel.innerText = res.ok ? "Success: " + text : "Error: " + text;
+                if (res.ok) {
+                    document.getElementById('newChannelName').value = '';
+                    document.getElementById('newChannelDesc').value = '';
+                    fetchChannels();
+                }
+            } catch (e) {
+                statusLabel.innerText = "Network Error: " + e;
+            }
+        }
+
+        async function addSource() {
+            const path = document.getElementById('sourcePath').value;
+            const type = document.getElementById('sourceType').value;
+            if (!path) return alert("Please enter a directory path");
+
+            const statusLabel = document.getElementById('addSourceStatus');
+            statusLabel.innerText = "Adding...";
+
+            const formData = new URLSearchParams();
+            formData.append('channel_id', getActiveChannel());
+            formData.append('path', path);
+            formData.append('content_type', type);
+
+            try {
+                const res = await fetch('/api/sources', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                    body: formData
+                });
+                const text = await res.text();
+                statusLabel.innerText = res.ok ? text + " (You can now scan this ID)" : "Error: " + text;
+                if (res.ok) {
+                    document.getElementById('sourcePath').value = '';
+                    fetchSources();
+                }
+            } catch (e) {
+                statusLabel.innerText = "Network Error: " + e;
+            }
+        }
+
+        async function fetchSources() {
+            const table = document.getElementById('sourcesTable');
+            const tbody = document.getElementById('sourcesBody');
+            const ch = getActiveChannel();
+            
+            try {
+                const res = await fetch('/api/sources?channel=' + encodeURIComponent(ch));
+                if (res.ok) {
+                    const items = await res.json();
+                    tbody.innerHTML = '';
+                    if (items && items.length > 0) {
+                        items.forEach(src => {
+                            const tr = document.createElement('tr');
+
+                            const tdId = document.createElement('td');
+                            tdId.textContent = src.id;
+                            tr.appendChild(tdId);
+
+                            const tdPath = document.createElement('td');
+                            tdPath.textContent = src.path;
+                            tr.appendChild(tdPath);
+
+                            const tdType = document.createElement('td');
+                            tdType.textContent = src.content_type;
+                            tr.appendChild(tdType);
+
+                            const tdBtn = document.createElement('td');
+                            const btn = document.createElement('button');
+                            btn.textContent = 'Remove';
+                            btn.style.cssText = 'padding: 4px 10px; background-color: #cf4444; color: white; border: none; border-radius: 4px; cursor: pointer;';
+                            const sourceId = src.id; // capture in closure
+                            btn.addEventListener('click', async function() {
+                                if (!confirm('Remove this source? All associated videos and schedule entries will also be deleted.')) return;
+                                try {
+                                    const r = await fetch('/api/sources?id=' + sourceId, { method: 'DELETE' });
+                                    if (r.ok) {
+                                        fetchSources();
+                                        fetchSchedule();
+                                    } else {
+                                        alert('Error removing source: ' + await r.text());
+                                    }
+                                } catch (err) {
+                                    alert('Network Error: ' + err);
+                                }
+                            });
+                            tdBtn.appendChild(btn);
+                            tr.appendChild(tdBtn);
+
+                            tbody.appendChild(tr);
+                        });
+                        table.style.display = 'table';
+                    } else {
+                        table.style.display = 'none';
+                    }
+                }
+            } catch (e) {
+                console.error("Failed to fetch sources", e);
+            }
+        }
+
+        async function scanMedia() {
+            const id = document.getElementById('scanSourceId').value;
+            if (!id) return alert("Please enter a Source ID");
+            
+            const statusLabel = document.getElementById('scanStatus');
+            statusLabel.innerText = "Scanning... Check the server terminal for progress.";
+            
+            try {
+                const res = await fetch('/api/sources/scan?id=' + encodeURIComponent(id));
+                const text = await res.text();
+                statusLabel.innerText = res.ok ? "Success: " + text : "Error: " + text;
+            } catch (e) {
+                statusLabel.innerText = "Network Error: " + e;
+            }
+        }
+
+        async function generateSchedule() {
+            const statusLabel = document.getElementById('scheduleGenStatus');
+            statusLabel.innerText = "Generating schedule... check terminal for logs.";
+            
+            try {
+                const res = await fetch('/api/schedule/generate?channel=' + encodeURIComponent(getActiveChannel()));
+                const text = await res.text();
+                statusLabel.innerText = res.ok ? "Success: " + text : "Error: " + text;
+                if (res.ok) fetchSchedule();
+            } catch (e) {
+                statusLabel.innerText = "Network Error: " + e;
+            }
+        }
+        
+        async function fetchSchedule() {
+            const statusLabel = document.getElementById('scheduleStatus');
+            const table = document.getElementById('scheduleTable');
+            const tbody = document.getElementById('scheduleBody');
+            const ch = getActiveChannel();
+            
+            statusLabel.innerText = "Loading schedule for Channel " + ch + "...";
+            table.style.display = "none";
+            
+            try {
+                const res = await fetch('/api/schedule?channel=' + encodeURIComponent(ch));
+                if (!res.ok) throw new Error(await res.text());
+                
+                const items = await res.json();
+                
+                if (!items || items.length === 0) {
+                    statusLabel.innerText = "No schedule found. Generate one first.";
+                    return;
+                }
+
+                tbody.innerHTML = '';
+                items.forEach(item => {
+                    const tr = document.createElement('tr');
+                    if (item.type === 'commercial') {
+                        tr.className = 'type-commercial';
+                    }
+                    tr.innerHTML = `
+                        <td>${item.start} - ${item.end}</td>
+                        <td>${item.title}</td>
+                        <td>${item.type}</td>
+                    `;
+                    tbody.appendChild(tr);
+                });
+
+                statusLabel.innerText = "";
+                table.style.display = "table";
+            } catch (e) {
+                statusLabel.innerText = "Error: " + e;
+            }
+        }
+
+        // Fetch on load
+        fetchChannels().then(() => {
+            fetchSources();
+            fetchSchedule();
+        });
+    </script>
+    <div class="card">
+        <h2>Scheduled Broadcast</h2>
+        <p>View the currently playing and upcoming shows for Channel 1.</p>
+        <button onclick="fetchSchedule()">Refresh Schedule</button>
+        <table class="schedule-table" id="scheduleTable" style="display:none;">
+            <thead>
+                <tr>
+                    <th>Time</th>
+                    <th>Title</th>
+                    <th>Type</th>
+                </tr>
+            </thead>
+            <tbody id="scheduleBody">
+            </tbody>
+        </table>
+        <p id="scheduleStatus"></p>
+    </div>
+
+</body>
+</html>
